@@ -201,6 +201,7 @@ function expand(node) {
     if (props && props.ref && typeof props.ref === 'object') {
       props.ref.current = {
         offsetWidth: 160,
+        offsetHeight: 34,
         getBoundingClientRect: () => ({ left: 900, top: 740, bottom: 774, right: 1060, width: 160, height: 34 }),
       }
     }
@@ -482,6 +483,68 @@ if (collectText(paint(floating)).includes('迷你胶囊')) throw new Error('dism
 if (storage.get('dcq.miniTip.dismissed') !== 'true') throw new Error('tip dismissal was not persisted')
 const backdrop = findNodes(popTree, (node) => node.props && node.props.style && node.props.style.zIndex === 2147482999)[0]
 if (!backdrop) throw new Error('popover backdrop is missing its top-layer z-index')
+
+// ---- edge docking: left, right and bottom snap and auto-hide ----
+for (const rule of [
+  '[data-edge="left"][data-edge-hidden="1"]{transform:translateX(calc(-100% + 10px))}',
+  '[data-edge="right"][data-edge-hidden="1"]{transform:translateX(calc(100% - 10px))}',
+  '[data-edge="bottom"][data-edge-hidden="1"]{transform:translateY(calc(100% - 10px))}',
+]) {
+  if (!cssText.includes(rule)) throw new Error(`missing edge-hide style ${rule}`)
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const getCapsule = () => findNodes(paint(floating), (node) => node.props && node.props.className === 'dcq-float')[0]
+const pe = (x, y) => ({ button: 0, clientX: x, clientY: y, pointerId: 1, currentTarget: { setPointerCapture() {}, releasePointerCapture() {} } })
+const dragTo = async (fromX, fromY, toX, toY) => {
+  // One paint for the whole gesture: the stub renderer re-runs effects on
+  // every paint, while React runs the mount effect only once.
+  const c = getCapsule()
+  c.props.onPointerDown(pe(fromX, fromY))
+  c.props.onPointerMove(pe(toX, toY))
+  c.props.onPointerUp(pe(toX, toY))
+  await sleep(30)
+  return getCapsule()
+}
+backdrop.props.onClick()
+await sleep(30)
+
+// Right edge: released within 16px of the right edge -> docked flush, then hidden.
+let docked = await dragTo(500, 400, 1300, 400)
+if (docked.props['data-edge'] !== 'right') throw new Error(`right-edge drop docked as ${docked.props['data-edge']}`)
+if (docked.props['data-edge-hidden'] !== '0') throw new Error('pill should stay visible right after docking')
+if (docked.props.style.left !== 1040) throw new Error(`right-docked capsule left is ${docked.props.style.left}, expected 1040`)
+await sleep(900)
+docked = getCapsule()
+if (docked.props['data-edge-hidden'] !== '1') throw new Error('right-docked pill did not tuck away after the drop delay')
+if (storage.get('dcq.capsule.dock') !== '"right"') throw new Error(`dock state not persisted: ${storage.get('dcq.capsule.dock')}`)
+
+// Hover the sliver: comes back out. Leaving: tucks away again after the leave delay.
+docked.props.onPointerEnter()
+await sleep(30)
+docked = getCapsule()
+if (docked.props['data-edge-hidden'] !== '0') throw new Error('hovering the docked sliver did not reveal the pill')
+docked.props.onPointerLeave()
+await sleep(500)
+docked = getCapsule()
+if (docked.props['data-edge-hidden'] !== '1') throw new Error('leaving the docked pill did not hide it again')
+
+// Bottom edge.
+docked = await dragTo(600, 500, 100, 800)
+if (docked.props['data-edge'] !== 'bottom') throw new Error(`bottom-edge drop docked as ${docked.props['data-edge']}`)
+if (docked.props.style.top !== 766) throw new Error(`bottom-docked capsule top is ${docked.props.style.top}, expected 766`)
+
+// Left edge.
+docked = await dragTo(500, 400, -80, 200)
+if (docked.props['data-edge'] !== 'left') throw new Error(`left-edge drop docked as ${docked.props['data-edge']}`)
+if (docked.props.style.left !== 0) throw new Error(`left-docked capsule left is ${docked.props.style.left}, expected 0`)
+if (storage.get('dcq.capsule.dock') !== '"left"') throw new Error(`left dock not persisted: ${storage.get('dcq.capsule.dock')}`)
+
+// The top edge is not a dock target: a drop there leaves the pill free.
+const topDrop = await dragTo(100, 400, 400, -400)
+if (topDrop.props['data-edge'] !== 'none') throw new Error(`top-edge drop docked as ${topDrop.props['data-edge']}`)
+if (topDrop.props.style.top !== 8) throw new Error(`top-edge drop clamped to ${topDrop.props.style.top}, expected 8`)
+if (topDrop.props['data-edge-hidden'] !== '0') throw new Error('an undocked pill must stay visible')
 
 if (errors.length > 0) throw new Error(`render errors: ${errors.map((error) => error.message).join('; ')}`)
 console.log('fetch calls:', fetchCalls)

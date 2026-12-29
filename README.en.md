@@ -110,6 +110,7 @@ The plugin detects your plan automatically (Go / GOAT / Pro / Max / Ultra / Team
 ### The floating capsule
 
 - Drag it anywhere; the position is remembered;
+- Drop it within 16 px of the left, right or bottom edge and it docks there: the pill tucks away leaving a thin sliver, slides back out while you hover that sliver, and tucks away again about 0.4 s after the pointer leaves; drag it away to undock (the top edge is not a dock target);
 - loads on startup (skeleton bars first, never silently empty);
 - refreshes when you switch back to DSH;
 - turns amber at 70% and red at 90% for credits or either window;

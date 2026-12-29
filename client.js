@@ -45,6 +45,15 @@ window.__ModuleLoader__.load({
     const POS_KEY = 'dcq.capsule.position'
     const HIDDEN_KEY = 'dcq.capsule.hidden'
     const MINI_KEY = 'dcq.capsule.mini'
+    // Edge docking: released within EDGE_SNAP px of the left, right or bottom
+    // edge the capsule snaps there; once it is docked it slips out of the way
+    // (leaving an EDGE_PEEK px sliver) and slides back while hovered. The top
+    // edge is deliberately not a dock target.
+    const DOCK_KEY = 'dcq.capsule.dock'
+    const EDGE_SNAP = 16
+    const EDGE_PEEK = 10
+    const HIDE_AFTER_DROP = 800
+    const HIDE_AFTER_LEAVE = 400
     // The popover's mini-capsule tip is a one-time pointer: dismissing it is
     // permanent, so a user who already knows about mini mode stops seeing it.
     const TIP_KEY = 'dcq.miniTip.dismissed'
@@ -360,6 +369,14 @@ window.__ModuleLoader__.load({
       .dcq-float::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
         background:radial-gradient(120% 80% at 18% 0%, rgba(255,255,255,.22), rgba(255,255,255,0) 58%)}
       .dcq-float:active{cursor:grabbing}
+      /* Edge docking: slide the pill out of the way, leave only an EDGE_PEEK
+         sliver on the edge; hovering that sliver slides it back. While a drag
+         is in progress the transition is off so the pill tracks the pointer. */
+      .dcq-float{transition:transform .22s ease,opacity .22s ease}
+      .dcq-float[data-dragging="1"]{transition:none}
+      .dcq-float[data-edge="left"][data-edge-hidden="1"]{transform:translateX(calc(-100% + ${EDGE_PEEK}px))}
+      .dcq-float[data-edge="right"][data-edge-hidden="1"]{transform:translateX(calc(100% - ${EDGE_PEEK}px))}
+      .dcq-float[data-edge="bottom"][data-edge-hidden="1"]{transform:translateY(calc(100% - ${EDGE_PEEK}px))}
       .dcq-float[data-dragging="1"]{box-shadow:0 16px 40px rgba(0,0,0,.34), inset 0 1px 0 rgba(255,255,255,.32);opacity:.97}
       /* Threshold tint: amber from 70%, red from 90%, on the same glass shell. */
       .dcq-float[data-severity="warn"]{border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 55%,transparent);
@@ -501,6 +518,8 @@ window.__ModuleLoader__.load({
     store.miniCapsule = readLocal(MINI_KEY) === true
     store.miniTipDismissed = readLocal(TIP_KEY) === true
     store.position = readLocal(POS_KEY)
+    store.dockEdge = readLocal(DOCK_KEY) || null
+    store.edgeHidden = store.dockEdge ? true : false
     store.planOverride = readLocal(PLAN_KEY) || ''
     store.refreshMs = clampRefresh(readLocal(REFRESH_KEY) ?? REFRESH_DEFAULT)
 
@@ -1347,19 +1366,80 @@ window.__ModuleLoader__.load({
       const capsule = React.useRef(null)
       const dragState = React.useRef(null)
 
+      const geometry = () => {
+        const el = capsule.current
+        return { w: (el && el.offsetWidth) || 160, h: (el && el.offsetHeight) || 34 }
+      }
       const clamp = (left, top) => {
-        const width = capsule.current ? capsule.current.offsetWidth : 160
-        const maxLeft = Math.max(8, window.innerWidth - width - 8)
-        const maxTop = Math.max(8, window.innerHeight - 58 - 8)
-        return { left: Math.min(Math.max(8, left), maxLeft), top: Math.min(Math.max(8, top), maxTop) }
+        const { w, h } = geometry()
+        const maxLeft = Math.max(0, window.innerWidth - w)
+        const maxTop = Math.max(8, window.innerHeight - h)
+        return { left: Math.min(Math.max(0, left), maxLeft), top: Math.min(Math.max(8, top), maxTop) }
+      }
+      // Flush position for an edge: left/right keep the vertical spot, bottom
+      // keeps the horizontal one. Only left, right and bottom can dock.
+      const toEdge = (edge, pos) => {
+        const { w, h } = geometry()
+        const top = Math.min(Math.max(8, pos.top), Math.max(8, window.innerHeight - h))
+        const left = Math.min(Math.max(0, pos.left), Math.max(0, window.innerWidth - w))
+        if (edge === 'left') return { left: 0, top }
+        if (edge === 'right') return { left: Math.max(0, window.innerWidth - w), top }
+        if (edge === 'bottom') return { left, top: Math.max(8, window.innerHeight - h) }
+        return { left, top }
+      }
+      const edgeFor = (pos) => {
+        const { w, h } = geometry()
+        if (pos.left <= EDGE_SNAP) return 'left'
+        if (pos.left >= window.innerWidth - w - EDGE_SNAP) return 'right'
+        if (pos.top >= window.innerHeight - h - EDGE_SNAP) return 'bottom'
+        return null
       }
 
-      // Restore the saved position, or start above the sidebar footer.
+      // Hide / reveal bookkeeping. One timer decides when a docked pill slips
+      // back out of sight; hovering cancels it, popover or drag holds it open.
+      const hideTimer = React.useRef(null)
+      const hovered = React.useRef(false)
+      const clearHideTimer = () => {
+        if (hideTimer.current) {
+          clearTimeout(hideTimer.current)
+          hideTimer.current = null
+        }
+      }
+      const scheduleHide = (delay) => {
+        clearHideTimer()
+        hideTimer.current = setTimeout(() => {
+          hideTimer.current = null
+          if (store.dockEdge && !store.popoverOpen && !dragState.current) store.set({ edgeHidden: true })
+        }, delay)
+      }
+      React.useEffect(() => () => clearHideTimer(), [])
+
+      // Opening the popover keeps the pill out; closing it starts the leave
+      // countdown again unless the pointer is still on the pill.
+      const popoverWasOpen = React.useRef(store.popoverOpen)
+      React.useEffect(() => {
+        const open = store.popoverOpen
+        if (open) {
+          clearHideTimer()
+          if (store.edgeHidden) store.set({ edgeHidden: false })
+        } else if (popoverWasOpen.current && store.dockEdge && !hovered.current) {
+          scheduleHide(HIDE_AFTER_LEAVE)
+        }
+        popoverWasOpen.current = open
+      })
+
+      // Restore the saved position (re-pinned to its edge if it was docked),
+      // or start above the sidebar footer.
       React.useEffect(() => {
         const saved = store.position
-        const pos = saved ? clamp(saved.left, saved.top) : clamp(window.innerWidth - 240, window.innerHeight - 110)
+        let pos = saved ? clamp(saved.left, saved.top) : clamp(window.innerWidth - 240, window.innerHeight - 110)
+        if (store.dockEdge) pos = toEdge(store.dockEdge, pos)
         store.set({ position: pos })
-        const onResize = () => store.set({ position: clamp(store.position.left, store.position.top) })
+        const onResize = () => {
+          const edge = store.dockEdge
+          const cur = store.position
+          store.set({ position: edge ? toEdge(edge, cur) : clamp(cur.left, cur.top) })
+        }
         window.addEventListener('resize', onResize)
         return () => window.removeEventListener('resize', onResize)
       }, [])
@@ -1393,6 +1473,8 @@ window.__ModuleLoader__.load({
 
       const onPointerDown = (event) => {
         if (event.button !== 0) return
+        clearHideTimer()
+        if (store.edgeHidden) store.set({ edgeHidden: false })
         const start = { x: event.clientX, y: event.clientY, left: store.position.left, top: store.position.top }
         dragState.current = { start, moved: false }
         setDragging(true)
@@ -1414,10 +1496,26 @@ window.__ModuleLoader__.load({
         setDragging(false)
         event.currentTarget.releasePointerCapture?.(event.pointerId)
         if (state && state.moved) {
-          writeLocal(POS_KEY, store.position)
+          const edge = edgeFor(store.position)
+          const finalPos = edge ? toEdge(edge, store.position) : store.position
+          store.set({ position: finalPos, dockEdge: edge, edgeHidden: false })
+          writeLocal(POS_KEY, finalPos)
+          writeLocal(DOCK_KEY, edge || '')
+          // After a drop the pill still tucks itself away even though the
+          // pointer is resting on it; hover it again to bring it back.
+          if (edge) scheduleHide(HIDE_AFTER_DROP)
         } else {
           togglePopover()
         }
+      }
+      const onPointerEnter = () => {
+        hovered.current = true
+        clearHideTimer()
+        if (store.dockEdge && store.edgeHidden) store.set({ edgeHidden: false })
+      }
+      const onPointerLeave = () => {
+        hovered.current = false
+        if (store.dockEdge && !store.popoverOpen && !dragState.current) scheduleHide(HIDE_AFTER_LEAVE)
       }
 
       if (store.widgetHidden) return null
@@ -1509,6 +1607,10 @@ window.__ModuleLoader__.load({
             'data-dragging': dragging ? '1' : '0',
             'data-severity': severity,
             'data-mini': mini ? '1' : '0',
+            'data-edge': store.dockEdge || 'none',
+            'data-edge-hidden': store.edgeHidden ? '1' : '0',
+            onPointerEnter,
+            onPointerLeave,
             onPointerDown,
             onPointerMove,
             onPointerUp,
