@@ -85,8 +85,10 @@ const sampleReport = {
     tokensOut: 1177496,
     tokens: 231458057,
     avgCost: 0.0008,
-    periodStart: '2026-11-03T14:56:56.000Z',
-    periodEnd: '2026-12-03T14:56:56.000Z',
+    // Relative to now so the elapsed-time tick stays mid-cycle whenever the
+    // suite runs; a fixed date silently ages past the ahead-of-clock checks.
+    periodStart: new Date(Date.now() - 10 * 86400000).toISOString(),
+    periodEnd: new Date(Date.now() + 20 * 86400000).toISOString(),
     periodBasis: 'billing-period',
     failed: 0,
   },
