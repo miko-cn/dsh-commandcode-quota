@@ -1444,6 +1444,29 @@ window.__ModuleLoader__.load({
         return () => window.removeEventListener('resize', onResize)
       }, [])
 
+      // A docked pill must stay flush with its edge when its own size changes
+      // (mini <-> normal, or a taller/shorter body). Without this the old
+      // anchor left the larger pill hanging past the edge, and once tucked
+      // away its 10px sliver could land completely outside the window.
+      const pinToEdge = () => {
+        const edge = store.dockEdge
+        if (!edge) return
+        const cur = store.position
+        const pos = toEdge(edge, cur)
+        if (pos.left !== cur.left || pos.top !== cur.top) store.set({ position: pos })
+        writeLocal(POS_KEY, pos)
+      }
+      React.useEffect(() => {
+        const el = capsule.current
+        if (!el || typeof ResizeObserver !== 'function') return undefined
+        const observer = new ResizeObserver(() => pinToEdge())
+        observer.observe(el)
+        return () => observer.disconnect()
+      }, [])
+      React.useEffect(() => {
+        pinToEdge()
+      }, [mini])
+
       React.useEffect(() => {
         // First paint must not wait for the beat: load immediately, and refresh
         // when the page comes back to the foreground. The interval itself is

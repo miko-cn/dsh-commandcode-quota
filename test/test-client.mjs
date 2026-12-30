@@ -170,6 +170,8 @@ const floating = registrations.find((r) => r.options.name === 'shell.overlay').c
 // ---- paint helpers: hook-aware expansion of a React element tree ----
 // Rect reported by the stub capsule ref; tests move it to check popover placement.
 let capsuleRect = { left: 900, top: 740, bottom: 774, right: 1060, width: 160, height: 34 }
+// Size reported by the stub capsule ref; tests change it to mimic mini <-> normal.
+let capsuleSize = { w: 160, h: 34 }
 function expand(node) {
   if (node === null || node === undefined || typeof node === 'boolean') return null
   if (typeof node === 'string' || typeof node === 'number') return { text: String(node) }
@@ -202,8 +204,8 @@ function expand(node) {
   if (typeof type === 'string') {
     if (props && props.ref && typeof props.ref === 'object') {
       props.ref.current = {
-        offsetWidth: 160,
-        offsetHeight: 34,
+        offsetWidth: capsuleSize.w,
+        offsetHeight: capsuleSize.h,
         getBoundingClientRect: () => ({ ...capsuleRect }),
       }
     }
@@ -564,6 +566,35 @@ const topDrop = await dragTo(100, 400, 400, -400)
 if (topDrop.props['data-edge'] !== 'none') throw new Error(`top-edge drop docked as ${topDrop.props['data-edge']}`)
 if (topDrop.props.style.top !== 8) throw new Error(`top-edge drop clamped to ${topDrop.props.style.top}, expected 8`)
 if (topDrop.props['data-edge-hidden'] !== '0') throw new Error('an undocked pill must stay visible')
+
+// ---- size change while docked: the pill must re-pin to its edge ----
+// (mini <-> normal changes the pill's width and height; without re-pinning the
+// bigger pill hangs past the edge and, once tucked away, its sliver is gone.)
+capsuleSize = { w: 119, h: 36 }
+let resized = await dragTo(500, 400, 500, 1200)
+if (resized.props['data-edge'] !== 'bottom') throw new Error(`bottom dock (mini size) became ${resized.props['data-edge']}`)
+if (resized.props.style.top !== 764) throw new Error(`mini bottom-docked top is ${resized.props.style.top}, expected 764`)
+capsuleSize = { w: 160, h: 46 }
+// The stub ref picks up the new size during a paint and effects run before
+// that in this renderer, so it takes two more paints: one for the effect to
+// see the new size, one for the render to show the re-pinned position.
+paint(floating)
+getCapsule()
+resized = getCapsule()
+if (resized.props.style.top !== 754) throw new Error(`after growing while bottom-docked the top is ${resized.props.style.top}, expected 754`)
+if (storage.get('dcq.capsule.position') !== JSON.stringify({ left: 300, top: 754 })) {
+  throw new Error(`re-pinned position not persisted: ${storage.get('dcq.capsule.position')}`)
+}
+
+// Right edge: grow (mini -> normal) and shrink back.
+resized = await dragTo(500, 400, 1400, 400)
+if (resized.props['data-edge'] !== 'right') throw new Error(`right dock before resize became ${resized.props['data-edge']}`)
+if (resized.props.style.left !== 1040) throw new Error(`normal right-docked left is ${resized.props.style.left}, expected 1040`)
+capsuleSize = { w: 119, h: 36 }
+paint(floating)
+getCapsule()
+resized = getCapsule()
+if (resized.props.style.left !== 1081) throw new Error(`after shrinking while right-docked the left is ${resized.props.style.left}, expected 1081`)
 
 if (errors.length > 0) throw new Error(`render errors: ${errors.map((error) => error.message).join('; ')}`)
 console.log('fetch calls:', fetchCalls)
