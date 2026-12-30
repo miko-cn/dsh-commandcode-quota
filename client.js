@@ -1578,17 +1578,26 @@ window.__ModuleLoader__.load({
         )
       }
 
+      // The popover is placed above or below the pill, never over it. Below is
+      // preferred when there is room. Flipping below must anchor by `top`: the
+      // old code guessed a fixed height (420px) from the bottom and a taller
+      // panel grew upward right over the capsule.
       const popPos = (() => {
         if (!store.popoverOpen || !capsule.current) return null
         const box = capsule.current.getBoundingClientRect()
         const width = 320
+        const edge = 8
+        const gap = 8
         let left = box.left
-        if (left + width > window.innerWidth - 8) left = window.innerWidth - width - 8
-        left = Math.max(8, left)
-        let top = box.top - 8
-        const estimated = 420
-        if (top - estimated < 8) top = Math.min(window.innerHeight - 8, box.bottom + 8 + estimated)
-        return { left, bottom: Math.max(8, window.innerHeight - top) }
+        if (left + width > window.innerWidth - edge) left = window.innerWidth - width - edge
+        left = Math.max(edge, left)
+        const below = window.innerHeight - box.bottom - gap - edge
+        const above = box.top - gap - edge
+        const placeBelow = below >= 240 || below >= above
+        const maxHeight = Math.max(120, Math.round(Math.min(540, placeBelow ? below : above)))
+        return placeBelow
+          ? { left, top: box.bottom + gap, maxHeight }
+          : { left, bottom: window.innerHeight - box.top + gap, maxHeight }
       })()
 
       const tree = h(
@@ -1698,7 +1707,7 @@ window.__ModuleLoader__.load({
               h('div', { style: { position: 'fixed', inset: 0, zIndex: Z_BACKDROP }, onClick: closePopover, 'aria-hidden': 'true' }),
               h(
                 'div',
-                { className: 'dcq-pop', style: { left: popPos.left, bottom: popPos.bottom }, role: 'dialog', 'aria-label': tr('title') },
+                { className: 'dcq-pop', style: { left: popPos.left, ...(popPos.top !== undefined ? { top: popPos.top } : { bottom: popPos.bottom }), maxHeight: popPos.maxHeight }, role: 'dialog', 'aria-label': tr('title') },
                 h(
                   'div',
                   { className: 'dcq-pop-head' },

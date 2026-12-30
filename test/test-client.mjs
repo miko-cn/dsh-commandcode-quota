@@ -168,6 +168,8 @@ const settings = registrations.find((r) => r.options.name === 'settings.section'
 const floating = registrations.find((r) => r.options.name === 'shell.overlay').component
 
 // ---- paint helpers: hook-aware expansion of a React element tree ----
+// Rect reported by the stub capsule ref; tests move it to check popover placement.
+let capsuleRect = { left: 900, top: 740, bottom: 774, right: 1060, width: 160, height: 34 }
 function expand(node) {
   if (node === null || node === undefined || typeof node === 'boolean') return null
   if (typeof node === 'string' || typeof node === 'number') return { text: String(node) }
@@ -202,7 +204,7 @@ function expand(node) {
       props.ref.current = {
         offsetWidth: 160,
         offsetHeight: 34,
-        getBoundingClientRect: () => ({ left: 900, top: 740, bottom: 774, right: 1060, width: 160, height: 34 }),
+        getBoundingClientRect: () => ({ ...capsuleRect }),
       }
     }
     return { tag: type, props, children: [].concat(props.children || []).map(expand).filter(Boolean) }
@@ -462,6 +464,23 @@ console.log('popover text:', popText)
 for (const expected of ['在 Studio 打开', '套餐额度', '5 小时']) {
   if (!popText.includes(expected)) throw new Error(`popover is missing ${expected}`)
 }
+// Popover placement: near the bottom it opens above the pill and anchors by
+// its bottom edge; near the top it flips below and anchors by its top edge, so
+// a tall panel can never grow back up over the capsule (the old fixed-height
+// guess did exactly that).
+let popEl = findNodes(popTree, (node) => node.props && node.props.className === 'dcq-pop')[0]
+if (!popEl) throw new Error('popover element not found')
+if (popEl.props.style.top !== undefined) throw new Error('a bottom-half popover should be anchored by its bottom edge')
+if (popEl.props.style.bottom !== 68) throw new Error(`bottom-half popover bottom is ${popEl.props.style.bottom}, expected 68 (8px above the pill)`)
+if (popEl.props.style.maxHeight !== 540) throw new Error(`popover maxHeight is ${popEl.props.style.maxHeight}, expected 540`)
+capsuleRect = { left: 400, top: 100, bottom: 134, right: 560, width: 160, height: 34 }
+popEl = findNodes(paint(floating), (node) => node.props && node.props.className === 'dcq-pop')[0]
+if (!popEl) throw new Error('popover element not found in the upper half')
+if (popEl.props.style.top !== 142) throw new Error(`upper-half popover top is ${popEl.props.style.top}, expected 142 (8px below the pill)`)
+if (popEl.props.style.bottom !== undefined) throw new Error('an upper-half popover must not anchor by its bottom edge')
+if (!(popEl.props.style.top >= capsuleRect.bottom)) throw new Error('popover overlaps the capsule')
+capsuleRect = { left: 900, top: 740, bottom: 774, right: 1060, width: 160, height: 34 }
+
 // The popover carries a one-line pointer to the mini capsule, and that pointer
 // retires itself once mini mode is on (no dismissed flag, no permanent nag).
 if (!popText.includes('迷你胶囊')) throw new Error('popover is missing the mini-capsule tip')
